@@ -18,16 +18,23 @@
     --vi: #86efac;
     --tag-bg: #252a38;
     --radius: 12px;
+    /* 訊息卡片交替底色（暗色主題下的微妙深淺，左右欄共用） */
+    --row-a: #14161d;
+    --row-b: #1b1e28;
+    --row-a-vi: #14181c;
+    --row-b-vi: #1a2027;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { height: 100%; }
   body {
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC",
+                 sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla";
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    -webkit-text-size-adjust: 100%;
   }
 
   /* ---------- Header ---------- */
@@ -131,16 +138,19 @@
     flex-direction: column;
     gap: 10px;
     scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
   }
 
   /* ---------- 左欄：原文 + 拼音 ---------- */
   .msg {
-    background: var(--panel);
+    background: var(--row-a);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 10px 12px;
     animation: fadeIn 0.25s ease;
   }
+  /* 奇偶交替底色，方便快速掃描；左右欄用相同 id 對應同色 */
+  .msg.alt { background: var(--row-b); }
   .msg.highlight { border-color: var(--accent); box-shadow: 0 0 10px rgba(37,244,238,0.3); }
   .msg-head {
     display: flex;
@@ -163,21 +173,24 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* 重點是拼音：漢字縮小，拼音（rt）放大到清楚可讀 */
   .msg-text {
-    font-size: 1.5rem;
-    line-height: 2.4;
+    font-size: 1.15rem;
+    line-height: 2.2;
     word-break: break-word;
   }
+  ruby { ruby-align: center; }
   ruby rt {
-    font-size: 0.55em;
+    font-size: 16px;
     color: var(--pinyin);
-    font-weight: 400;
+    font-weight: 500;
     letter-spacing: 0;
+    line-height: 1.1;
   }
 
   /* ---------- 右欄：越南文翻譯 ---------- */
   .trans {
-    background: var(--panel);
+    background: var(--row-a-vi);
     border: 1px solid var(--border);
     border-left: 3px solid var(--vi);
     border-radius: var(--radius);
@@ -185,6 +198,7 @@
     cursor: pointer;
     animation: fadeIn 0.25s ease;
   }
+  .trans.alt { background: var(--row-b-vi); }
   .trans-tag {
     display: inline-flex;
     align-items: center;
@@ -223,12 +237,43 @@
   .scroll::-webkit-scrollbar { width: 6px; }
   .scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
-  /* ---------- RWD：窄螢幕改上下堆疊 ---------- */
+  /* ---------- 手機分頁切換列（桌面/平板隱藏） ---------- */
+  .tabs { display: none; }
+  .tab {
+    flex: 1;
+    padding: 12px 8px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-dim);
+    background: var(--panel);
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+  /* ---------- RWD ---------- */
+  /* 平板：維持雙欄，但字級與間距略縮，標題讓位給輸入框 */
   @media (max-width: 768px) {
-    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
-    .msg-text { font-size: 1.25rem; }
-    .trans-text { font-size: 1.1rem; }
     header h1 { display: none; }
+    .scroll { padding: 10px; gap: 8px; }
+    .msg-text { font-size: 1.1rem; line-height: 2.1; }
+    ruby rt { font-size: 15px; }
+    .trans-text { font-size: 1.15rem; }
+  }
+
+  /* 手機：上下堆疊改為分頁切換（聊天 / 翻譯），字體維持大且觸控友善 */
+  @media (max-width: 480px) {
+    .tabs { display: flex; }
+    main { grid-template-columns: 1fr; }
+    body[data-tab="chat"]  .col-trans,
+    body[data-tab="trans"] .col-chat { display: none; }
+    .col-title { display: none; }
+    .conn button { padding: 12px 16px; }
+    .msg-text { font-size: 1.2rem; line-height: 2.15; }
+    ruby rt { font-size: 16px; }
+    .trans-text { font-size: 1.25rem; }
   }
 </style>
 </head>
@@ -243,14 +288,19 @@
     <div id="status"><span class="dot" id="dot"></span><span id="statusText">未連接</span></div>
   </header>
 
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="chat" type="button">聊天原文</button>
+    <button class="tab" data-tab="trans" type="button">越南文翻譯</button>
+  </nav>
+
   <main>
-    <section class="col">
+    <section class="col col-chat">
       <div class="col-title">聊天原文 + 拼音</div>
       <div class="scroll" id="chatCol">
         <div class="empty" id="chatEmpty">輸入直播主 username 並按「連接」<br>聊天訊息會即時出現在這裡</div>
       </div>
     </section>
-    <section class="col">
+    <section class="col col-trans">
       <div class="col-title">Bản dịch tiếng Việt（越南文翻譯）</div>
       <div class="scroll" id="transCol">
         <div class="empty" id="transEmpty">Bản dịch sẽ hiển thị ở đây<br>點翻譯卡片可跳回對應原文</div>
@@ -270,6 +320,16 @@
   let joined = false;
 
   usernameInput.value = localStorage.getItem('tt-username') || '';
+
+  // ---------- 手機分頁切換（聊天 / 翻譯） ----------
+  document.body.setAttribute('data-tab', 'chat');
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.body.setAttribute('data-tab', btn.dataset.tab);
+    });
+  });
 
   // ---------- 連線控制 ----------
   function join() {
@@ -309,7 +369,8 @@
   }
 
   // ---------- 訊息渲染 ----------
-  function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; }
+  // 自動捲到底；若使用者手動往上滾（超過門檻）就暫停，滾回底部自動恢復。左右欄各自獨立。
+  function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 120; }
   function scrollToBottom(el) { el.scrollTop = el.scrollHeight; }
 
   function trimOld(col, selector) {
@@ -335,7 +396,7 @@
     const stick = nearBottom(chatCol);
 
     const div = document.createElement('div');
-    div.className = 'msg';
+    div.className = 'msg' + (msg.id % 2 === 0 ? ' alt' : '');
     div.id = 'msg-' + msg.id;
     div.innerHTML =
       `<div class="msg-head"><span class="msg-id">#${msg.id}</span>` +
@@ -349,7 +410,7 @@
     $('transEmpty')?.remove();
     const stickT = nearBottom(transCol);
     const card = document.createElement('div');
-    card.className = 'trans';
+    card.className = 'trans' + (msg.id % 2 === 0 ? ' alt' : '');
     card.id = 'trans-' + msg.id;
     const quote = msg.text.length > 24 ? msg.text.slice(0, 24) + '…' : msg.text;
     card.innerHTML =
