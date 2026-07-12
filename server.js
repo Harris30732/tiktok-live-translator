@@ -105,7 +105,9 @@ io.on('connection', (socket) => {
     live = new TikTokLiveConnection(username, { enableExtendedGiftInfo: false });
 
     live.on(WebcastEvent.CHAT, (data) => {
-      const text = data.comment || '';
+      // v2.x 送出的是原始 WebcastChatMessage proto：留言文字在 content，暱稱在 user.nickname
+      // （舊文件寫 data.comment，實測為 undefined，故以 content 為主、comment 為備援）
+      const text = data.content || data.comment || '';
       if (!text.trim()) return;
       const id = ++msgSeq;
       const msg = {
