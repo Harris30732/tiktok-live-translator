@@ -1,0 +1,198 @@
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { Server } from 'socket.io';
+import { pinyin } from 'pinyin-pro';
+import translate from 'google-translate-api-x';
+import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3000;
+
+const app = express();
+app.use(express.static(path.join(__dirname, 'public')));
+
+const server = http.createServer(app);
+const io = new Server(server);
+
+// ---------- 拼音標註 ----------
+const HAN_RUN = /\p{Script=Han}+|[^\p{Script=Han}]+/gu;
+
+// 把文字切成 token：漢字帶拼音（整段送 pinyin-pro，多音字依上下文判斷），其他原樣保留
+function annotatePinyin(text) {
+  const tokens = [];
+  const runs = text.match(HAN_RUN) || [];
+  for (const run of runs) {
+    if (/\p{Script=Han}/u.test(run[0])) {
+      const pys = pinyin(run, { type: 'array', toneType: 'symbol' });
+      Array.from(run).forEach((ch, i) => tokens.push({ t: ch, p: pys[i] || '' }));
+    } else {
+      tokens.push({ t: run, p: null });
+    }
+  }
+  return tokens;
+}
+
+// ---------- 翻譯佇列（序列化 + 最小間隔，避免打爆免費翻譯端點） ----------
+const TRANSLATE_INTERVAL_MS = 350;
+const CACHE_MAX = 500;
+const translateCache = new Map();
+const translateQueue = [];
+let translating = false;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function cacheSet(key, value) {
+  if (translateCache.size >= CACHE_MAX) {
+    translateCache.delete(translateCache.keys().next().value);
+  }
+  translateCache.set(key, value);
+}
+
+function requestTranslation(text, onDone) {
+  if (translateCache.has(text)) {
+    onDone(translateCache.get(text));
+    return;
+  }
+  translateQueue.push({ text, onDone });
+  pumpTranslateQueue();
+}
+
+async function pumpTranslateQueue() {
+  if (translating) return;
+  translating = true;
+  while (translateQueue.length > 0) {
+    const job = translateQueue.shift();
+    try {
+      const res = await translate(job.text, { to: 'vi', autoCorrect: false });
+      cacheSet(job.text, res.text);
+      job.onDone(res.text);
+    } catch (err) {
+      console.error('Translate failed:', err.message);
+      job.onDone(null);
+    }
+    await sleep(TRANSLATE_INTERVAL_MS);
+  }
+  translating = false;
+}
+
+// ---------- TikTok 直播連線（每個 socket 一條） ----------
+const RECONNECT_DELAYS_MS = [2000, 5000, 10000];
+
+io.on('connection', (socket) => {
+  let live = null;
+  let username = null;
+  let msgSeq = 0;
+  let reconnectAttempt = 0;
+  let closedByUser = false;
+
+  const emitStatus = (state, detail) => socket.emit('status', { state, detail: detail || '' });
+
+  function cleanupLive() {
+    if (!live) return;
+    try {
+      live.removeAllListeners();
+      live.disconnect();
+    } catch {
+      // 連線可能已經斷了
+    }
+    live = null;
+  }
+
+  async function connectLive() {
+    cleanupLive();
+    live = new TikTokLiveConnection(username, { enableExtendedGiftInfo: false });
+
+    live.on(WebcastEvent.CHAT, (data) => {
+      const text = data.comment || '';
+      if (!text.trim()) return;
+      const id = ++msgSeq;
+      const msg = {
+        id,
+        user: data.user?.nickname || data.user?.uniqueId || data.nickname || data.uniqueId || '匿名',
+        text,
+        tokens: annotatePinyin(text),
+        ts: Date.now(),
+      };
+      socket.emit('chat', msg);
+      requestTranslation(text, (vi) => {
+        socket.emit('translation', { id, vi: vi || '（翻譯失敗）', ok: vi !== null });
+      });
+    });
+
+    live.on(ControlEvent.DISCONNECTED, () => {
+      if (closedByUser) return;
+      scheduleReconnect('連線中斷');
+    });
+
+    live.on(WebcastEvent.STREAM_END, () => {
+      closedByUser = true;
+      emitStatus('ended', '直播已結束');
+      cleanupLive();
+    });
+
+    live.on(ControlEvent.ERROR, (err) => {
+      console.error('TikTok connection error:', err?.exception?.message || err?.info || err);
+    });
+
+    try {
+      emitStatus('connecting', `正在連接 @${username}…`);
+      const state = await live.connect();
+      reconnectAttempt = 0;
+      const roomId = state?.roomId || state?.roomInfo?.roomId || '';
+      emitStatus('connected', `已連接 @${username}${roomId ? `（房間 ${roomId}）` : ''}`);
+    } catch (err) {
+      const reason = err?.message || '未知錯誤';
+      if (/live|online|offline|room|user/i.test(reason)) {
+        emitStatus('error', `@${username} 目前沒有在直播，或帳號不存在`);
+        cleanupLive();
+      } else {
+        scheduleReconnect(reason);
+      }
+    }
+  }
+
+  function scheduleReconnect(reason) {
+    if (closedByUser || !username) return;
+    if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+      emitStatus('error', `重連失敗（${reason}），請手動重新連接`);
+      cleanupLive();
+      return;
+    }
+    const delay = RECONNECT_DELAYS_MS[reconnectAttempt];
+    reconnectAttempt += 1;
+    emitStatus('reconnecting', `${reason}，${delay / 1000} 秒後重連（第 ${reconnectAttempt} 次）`);
+    setTimeout(() => {
+      if (!closedByUser && username) connectLive();
+    }, delay);
+  }
+
+  socket.on('join', (payload) => {
+    const name = String(payload?.username || '').trim().replace(/^@/, '');
+    if (!name || !/^[\w.\-]{1,60}$/.test(name)) {
+      emitStatus('error', '使用者名稱格式不正確');
+      return;
+    }
+    closedByUser = false;
+    reconnectAttempt = 0;
+    username = name;
+    connectLive();
+  });
+
+  socket.on('leave', () => {
+    closedByUser = true;
+    username = null;
+    cleanupLive();
+    emitStatus('idle', '已離開直播間');
+  });
+
+  socket.on('disconnect', () => {
+    closedByUser = true;
+    cleanupLive();
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`tiktok-live-translator running at http://localhost:${PORT}`);
+});

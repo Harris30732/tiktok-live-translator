@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikTok 直播即時翻譯</title>
+<style>
+  :root {
+    --bg: #0e0f13;
+    --panel: #16181f;
+    --panel-2: #1c1f28;
+    --border: #2a2e3a;
+    --text: #e8eaf0;
+    --text-dim: #8b90a0;
+    --accent: #25f4ee;
+    --accent-2: #fe2c55;
+    --pinyin: #7dd3fc;
+    --vi: #86efac;
+    --tag-bg: #252a38;
+    --radius: 12px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  header h1 {
+    font-size: 1rem;
+    font-weight: 700;
+    white-space: nowrap;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .conn {
+    display: flex;
+    gap: 8px;
+    flex: 1;
+    min-width: 220px;
+  }
+  .conn input {
+    flex: 1;
+    min-width: 120px;
+    padding: 10px 14px;
+    font-size: 1rem;
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    outline: none;
+  }
+  .conn input:focus { border-color: var(--accent); }
+  .conn button {
+    padding: 10px 18px;
+    font-size: 1rem;
+    font-weight: 600;
+    border: none;
+    border-radius: var(--radius);
+    cursor: pointer;
+    background: var(--accent-2);
+    color: #fff;
+    white-space: nowrap;
+  }
+  .conn button.connected { background: #3a3f4e; }
+  .conn button:active { transform: scale(0.97); }
+  #status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+    min-width: 0;
+  }
+  .dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: #555;
+    flex-shrink: 0;
+  }
+  .dot.connected { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+  .dot.connecting, .dot.reconnecting { background: #eab308; animation: blink 1s infinite; }
+  .dot.error, .dot.ended { background: var(--accent-2); }
+  @keyframes blink { 50% { opacity: 0.3; } }
+
+  /* ---------- 主畫面兩欄 ---------- */
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+    min-height: 0;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    min-height: 0;
+  }
+  .col-title {
+    padding: 8px 14px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--text-dim);
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  .scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    scroll-behavior: smooth;
+  }
+
+  /* ---------- 左欄：原文 + 拼音 ---------- */
+  .msg {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    animation: fadeIn 0.25s ease;
+  }
+  .msg.highlight { border-color: var(--accent); box-shadow: 0 0 10px rgba(37,244,238,0.3); }
+  .msg-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .msg-id {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--tag-bg);
+    padding: 1px 8px;
+    border-radius: 99px;
+  }
+  .msg-user {
+    font-size: 0.85rem;
+    color: var(--text-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .msg-text {
+    font-size: 1.5rem;
+    line-height: 2.4;
+    word-break: break-word;
+  }
+  ruby rt {
+    font-size: 0.55em;
+    color: var(--pinyin);
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  /* ---------- 右欄：越南文翻譯 ---------- */
+  .trans {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--vi);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    cursor: pointer;
+    animation: fadeIn 0.25s ease;
+  }
+  .trans-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    font-size: 0.78rem;
+    color: var(--text-dim);
+    background: var(--tag-bg);
+    border-radius: 99px;
+    padding: 2px 10px;
+    margin-bottom: 6px;
+  }
+  .trans-tag .msg-id { padding: 0; background: none; }
+  .trans-tag .quote {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .trans-text {
+    font-size: 1.35rem;
+    line-height: 1.5;
+    color: var(--vi);
+    word-break: break-word;
+  }
+  .trans-text.pending { color: var(--text-dim); font-size: 1rem; }
+
+  .empty {
+    margin: auto;
+    color: var(--text-dim);
+    font-size: 0.9rem;
+    text-align: center;
+    line-height: 1.8;
+  }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
+
+  .scroll::-webkit-scrollbar { width: 6px; }
+  .scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+  /* ---------- RWD：窄螢幕改上下堆疊 ---------- */
+  @media (max-width: 768px) {
+    main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    .msg-text { font-size: 1.25rem; }
+    .trans-text { font-size: 1.1rem; }
+    header h1 { display: none; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>TikTok 直播即時翻譯</h1>
+    <div class="conn">
+      <input id="username" type="text" placeholder="輸入 TikTok 直播主 username（不含 @）"
+             autocomplete="off" autocapitalize="none" spellcheck="false">
+      <button id="connectBtn">連接</button>
+    </div>
+    <div id="status"><span class="dot" id="dot"></span><span id="statusText">未連接</span></div>
+  </header>
+
+  <main>
+    <section class="col">
+      <div class="col-title">聊天原文 + 拼音</div>
+      <div class="scroll" id="chatCol">
+        <div class="empty" id="chatEmpty">輸入直播主 username 並按「連接」<br>聊天訊息會即時出現在這裡</div>
+      </div>
+    </section>
+    <section class="col">
+      <div class="col-title">Bản dịch tiếng Việt（越南文翻譯）</div>
+      <div class="scroll" id="transCol">
+        <div class="empty" id="transEmpty">Bản dịch sẽ hiển thị ở đây<br>點翻譯卡片可跳回對應原文</div>
+      </div>
+    </section>
+  </main>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+  const socket = io();
+  const $ = (id) => document.getElementById(id);
+  const chatCol = $('chatCol'), transCol = $('transCol');
+  const dot = $('dot'), statusText = $('statusText');
+  const usernameInput = $('username'), connectBtn = $('connectBtn');
+
+  const MAX_MESSAGES = 200;
+  let joined = false;
+
+  usernameInput.value = localStorage.getItem('tt-username') || '';
+
+  // ---------- 連線控制 ----------
+  function join() {
+    const name = usernameInput.value.trim().replace(/^@/, '');
+    if (!name) { usernameInput.focus(); return; }
+    localStorage.setItem('tt-username', name);
+    socket.emit('join', { username: name });
+    joined = true;
+    connectBtn.textContent = '斷開';
+    connectBtn.classList.add('connected');
+  }
+  function leave() {
+    socket.emit('leave');
+    joined = false;
+    connectBtn.textContent = '連接';
+    connectBtn.classList.remove('connected');
+  }
+  connectBtn.addEventListener('click', () => (joined ? leave() : join()));
+  usernameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
+
+  // Socket.IO 自動重連後，重新加入原本的直播間
+  socket.on('connect', () => { if (joined) join(); });
+  socket.on('disconnect', () => setStatus('reconnecting', '與伺服器連線中斷，自動重連中…'));
+
+  socket.on('status', ({ state, detail }) => {
+    setStatus(state, detail);
+    if (state === 'error' || state === 'ended' || state === 'idle') {
+      joined = false;
+      connectBtn.textContent = '連接';
+      connectBtn.classList.remove('connected');
+    }
+  });
+
+  function setStatus(state, detail) {
+    dot.className = 'dot ' + state;
+    statusText.textContent = detail || state;
+  }
+
+  // ---------- 訊息渲染 ----------
+  function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 80; }
+  function scrollToBottom(el) { el.scrollTop = el.scrollHeight; }
+
+  function trimOld(col, selector) {
+    const items = col.querySelectorAll(selector);
+    for (let i = 0; i < items.length - MAX_MESSAGES; i++) items[i].remove();
+  }
+
+  function rubyHtml(tokens) {
+    return tokens.map((tok) => {
+      const t = escapeHtml(tok.t);
+      return tok.p ? `<ruby>${t}<rt>${escapeHtml(tok.p)}</rt></ruby>` : t;
+    }).join('');
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  socket.on('chat', (msg) => {
+    $('chatEmpty')?.remove();
+    const stick = nearBottom(chatCol);
+
+    const div = document.createElement('div');
+    div.className = 'msg';
+    div.id = 'msg-' + msg.id;
+    div.innerHTML =
+      `<div class="msg-head"><span class="msg-id">#${msg.id}</span>` +
+      `<span class="msg-user">${escapeHtml(msg.user)}</span></div>` +
+      `<div class="msg-text">${rubyHtml(msg.tokens)}</div>`;
+    chatCol.appendChild(div);
+    trimOld(chatCol, '.msg');
+    if (stick) scrollToBottom(chatCol);
+
+    // 右欄先放一張「翻譯中」卡片，翻譯完成後補上內容
+    $('transEmpty')?.remove();
+    const stickT = nearBottom(transCol);
+    const card = document.createElement('div');
+    card.className = 'trans';
+    card.id = 'trans-' + msg.id;
+    const quote = msg.text.length > 24 ? msg.text.slice(0, 24) + '…' : msg.text;
+    card.innerHTML =
+      `<div class="trans-tag"><span class="msg-id">#${msg.id}</span>` +
+      `<span class="quote">${escapeHtml(msg.user)}：${escapeHtml(quote)}</span></div>` +
+      `<div class="trans-text pending">Đang dịch…（翻譯中）</div>`;
+    card.addEventListener('click', () => {
+      const target = $('msg-' + msg.id);
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('highlight');
+      setTimeout(() => target.classList.remove('highlight'), 1500);
+    });
+    transCol.appendChild(card);
+    trimOld(transCol, '.trans');
+    if (stickT) scrollToBottom(transCol);
+  });
+
+  socket.on('translation', ({ id, vi }) => {
+    const card = $('trans-' + id);
+    if (!card) return;
+    const stick = nearBottom(transCol);
+    const textEl = card.querySelector('.trans-text');
+    textEl.textContent = vi;
+    textEl.classList.remove('pending');
+    if (stick) scrollToBottom(transCol);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "tiktok-live-translator",
+  "version": "1.0.0",
+  "description": "TikTok 直播聊天室即時翻譯工具：中文訊息 + 拼音標註 + 越南文翻譯",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "tiktok",
+    "live",
+    "translator",
+    "pinyin",
+    "vietnamese"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "google-translate-api-x": "^10.7.2",
+    "pinyin-pro": "^3.26.0",
+    "socket.io": "^4.8.1",
+    "tiktok-live-connector": "^2.0.5"
+  }
+}
